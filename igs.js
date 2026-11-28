@@ -40,6 +40,7 @@ const JOSHDRAW_FORMAT_VERSION = 2;
 // These are JoshDraw's defaults, based on my preferences for drawing.
 const DEFAULT_PATTERN_INDEX = 1;    // fill_patterns[1] is Solid
 const DEFAULT_BORDER_FLAG = 0;      // no border around filled shapes
+const DEFAULT_CORNER_FLAG = 0;      // no rounded corners on rectangles
 const DEFAULT_DRAWING_MODE = 2;     // transparent
 const DEFAULT_FONT_INDEX = 1;       // fonts[1], the 9pt system font
 const DEFAULT_Z_INDEX = 0;          // for front/back functionality
@@ -70,12 +71,18 @@ const ACTIONS_DRAWING = [
 	'write_text',
 ];
 
+// Commands that can have rounded corners
+const ACTIONS_CORNERS = [
+	'draw_rect',
+];
+
 let current_tool = null;
 let current_state = null;
 let current_pattern = null;
 let current_font = null;
 let current_drawing_mode = null;
 let border_flag = null;
+let corner_flag = null;
 let origin_x = null;
 let origin_y = null;
 
@@ -312,8 +319,8 @@ function throttleFunction(func, delay) {
 		if (now - prev > delay) {
 			prev = now;
 
-			// "..." is the spread operator here 
-			// returning the function with the 
+			// "..." is the spread operator here
+			// returning the function with the
 			// array of arguments
 			return func(...args);
 		}
@@ -340,20 +347,20 @@ function arraysEqual(a, b) {
 
 // shim layer with setTimeout fallback
 window.requestAnimFrame = (function(){
-  return  window.requestAnimationFrame       ||
-          window.webkitRequestAnimationFrame ||
-          window.mozRequestAnimationFrame    ||
-          function( callback ){
-            window.setTimeout(callback, delay);
-          };
+	return  window.requestAnimationFrame       ||
+	      window.webkitRequestAnimationFrame ||
+	      window.mozRequestAnimationFrame    ||
+	      function( callback ){
+	        window.setTimeout(callback, delay);
+	      };
 })();
 
 function disableSmoothing(ctx) {
-    ctx['mozImageSmoothingEnabled'] = false;    /* Firefox */
-    ctx['oImageSmoothingEnabled'] = false;      /* Opera */
-    ctx['webkitImageSmoothingEnabled'] = false; /* Safari */
-    ctx['msImageSmoothingEnabled'] = false;     /* IE */
-    ctx['imageSmoothingEnabled'] = false;       /* standard */
+	ctx['mozImageSmoothingEnabled'] = false;    /* Firefox */
+	ctx['oImageSmoothingEnabled'] = false;      /* Opera */
+	ctx['webkitImageSmoothingEnabled'] = false; /* Safari */
+	ctx['msImageSmoothingEnabled'] = false;     /* IE */
+	ctx['imageSmoothingEnabled'] = false;       /* standard */
 }
 
 
@@ -439,7 +446,7 @@ function upgrade_v1_v2(old_history) {
 				state.rotation = cmd.params.rotation;
 				continue;
 
-			// This command was always superfluous, since I already was 
+			// This command was always superfluous, since I already was
 			// recording the color as a parameter on all draw commands.
 			case 'set_color':
 				continue;
@@ -459,7 +466,7 @@ function upgrade_v1_v2(old_history) {
 				});
 				break;
 
-			// Push all other commands onto the history stack. If this is 
+			// Push all other commands onto the history stack. If this is
 			// a drawing command, the various fill/pattern/border attributes
 			// will be set before pushing.
 			default:
@@ -492,6 +499,7 @@ function get_attrs(action, state) {
 	else {
 		comp_attrs.pattern = current_pattern.slug;
 		comp_attrs.border_flag = border_flag;
+		comp_attrs.corner_flag = corner_flag;
 		comp_attrs.mode = current_drawing_mode;
 		comp_attrs.font = current_font.point;
 		comp_attrs.effect = 0;  // hard-coded for now
@@ -510,6 +518,9 @@ function get_attrs(action, state) {
 		out_attrs.font = comp_attrs.font;
 		out_attrs.effect = comp_attrs.effect;
 		out_attrs.rotation = comp_attrs.rotation;
+	}
+	if (ACTIONS_CORNERS.includes(action)) {
+		out_attrs.corner_flag = comp_attrs.corner_flag;
 	}
 
 	return out_attrs;
@@ -606,7 +617,7 @@ upload_input.addEventListener('change', function(event) {
 	document.querySelector('.pane.disabled').classList.remove('disabled');
 
 	// getting a hold of the file reference
-	const file = event.target.files[0]; 
+	const file = event.target.files[0];
 
 	// setting up the reader
 	const reader = new FileReader();
@@ -616,11 +627,14 @@ upload_input.addEventListener('change', function(event) {
 	reader.onload = readerEvent => {
 		const content = readerEvent.target.result; // this is the content!
 		const json = JSON.parse(content);
-		// Fix the history of older JSON files. 
+		// Fix the history of older JSON files.
 		// Primarily to deal with things like draw_circle and change_font.
 		const clean_history = fix_history(json);
 		// Now load the history
 		history.load(clean_history);
+		// Bind the attribute widget handlers and set JD defaults,
+		// just like when creating new art from scratch.
+		setup_attribute_widgets();
 		// Render it all
 		renderer.render();
 	}
@@ -652,7 +666,7 @@ button_create.addEventListener('click', function(event) {
 const select_resolutions = document.querySelector('.widget-resolutions select');
 select_resolutions.addEventListener('change', function(event) {
 
-	// Get the chosen resolution 
+	// Get the chosen resolution
 	const user_choice = document.querySelector('.widget-resolutions select').value;
 
 	// Get the details of the user's chosen resolution
@@ -698,8 +712,10 @@ function setup_attribute_widgets() {
 
 	// Set drawing attributes to JD defaults.
 	border_flag = DEFAULT_BORDER_FLAG;
+	corner_flag = DEFAULT_CORNER_FLAG;
 	current_drawing_mode = DEFAULT_DRAWING_MODE;
 
+	document.querySelector('#rounded-corners').checked = Boolean(DEFAULT_CORNER_FLAG);
 	document.querySelector('#fill-border').checked = Boolean(DEFAULT_BORDER_FLAG);
 	document.querySelector('.widget-drawing-mode select').value = DEFAULT_DRAWING_MODE;
 
@@ -778,6 +794,25 @@ function setup_attribute_widgets() {
 		border_flag_input.setAttribute('hasChangeHandler', 'true');
 	}
 
+	// These outer .hasAttribute() checks ensure we don't re-bind this event
+	// when we render or replay the history (which can cascade).
+	const corner_flag_input = document.querySelector('#rounded-corners');
+	if (!corner_flag_input.hasAttribute('hasChangeHandler')) {
+		// Change handler for fill-border input
+		corner_flag_input.addEventListener('change', function(event) {
+			// Set global corner_flag to new value.
+			const current_fill_corner_flag = this.checked;
+
+			if (current_fill_corner_flag == true || current_fill_corner_flag == 'true' || current_fill_corner_flag == 'checked') {
+				corner_flag = 1;
+			}
+			else {
+				corner_flag = 0;
+			}
+		});
+		corner_flag_input.setAttribute('hasChangeHandler', 'true');
+	}
+
 
 
 	// These outer .hasAttribute() checks ensure we don't re-bind this event
@@ -849,8 +884,11 @@ function setup_attribute_widgets() {
 	// Manually change the mode menu to select "Replace" as the default.
 	document.querySelector('.widget-drawing-mode select').dispatchEvent(new Event('change'));
 
-	// Manually change the pattern menu to select "Filled" as the default.
+	// Manually invoke change on border checkbox to read value.
 	document.querySelector('#fill-border').dispatchEvent(new Event('change'));
+
+	// Manually invoke change on corners checkbox to read value.
+	document.querySelector('#rounded-corners').dispatchEvent(new Event('change'));
 
 	// Next manually set the pattern select to 1, and trigger the change event.
 	document.querySelector('.widget-patterns select').value = '1';
@@ -867,8 +905,8 @@ function setup_attribute_widgets() {
 // NOTE ABOUT THIS FUNCTION
 // ------------------------
 // It seems really dumb to be creating all those event handlers inside this function.
-// I did it that way originally because I can't create these elements 
-// until I know which resolution and which color palette we're using. 
+// I did it that way originally because I can't create these elements
+// until I know which resolution and which color palette we're using.
 //
 // But since we replay the entire history stack every time we run renderer.render(),
 // these click handlers were bound repeatedly, leading to a cascade of duplicate events.
@@ -892,7 +930,7 @@ function set_resolution_palette(res_id, pal_id, starting_new) {
 	screen_width = user_resolution.width;
 	screen_height = user_resolution.height;
 
-	// Atari medium has double the horizontal pixels, but same same number of vertical pixels as Atari low, 
+	// Atari medium has double the horizontal pixels, but same same number of vertical pixels as Atari low,
 	// so the pixels in medium become more like vertical rectangles.
 	if (user_resolution.slug == 'atari_st_medium') {
 		scale_horiz = 2;
@@ -975,7 +1013,7 @@ function set_resolution_palette(res_id, pal_id, starting_new) {
 		if (!elem.hasAttribute('hasClickHandler')) {
 			elem.addEventListener('click', function(event) {
 				if (this.value !== null) {
-					// Keep track of whether we actually changed the color, 
+					// Keep track of whether we actually changed the color,
 					// or just clicked the same palette square again.
 					let color_change_flag = false;
 					if (virtual_canvas.get_color() !== parseInt(this.value)) {
@@ -1363,7 +1401,7 @@ window.addEventListener('keydown', function(event) {
 
 
 const color_picker_inputs = document.querySelectorAll('.widget-color-picker input');
-color_picker_inputs.forEach((elem)=> { 
+color_picker_inputs.forEach((elem)=> {
 	elem.addEventListener('input', function(event) {
 		const r = parseInt(document.querySelector('#picker-red').value);
 		const g = parseInt(document.querySelector('#picker-green').value);
@@ -1606,7 +1644,7 @@ const history = {
 	save: function(filename) {
 		// Combine the past and present to generate a full history object.
 		const full_history = this.past.concat([this.present]);
-		// Convert command history into a JSON string. 
+		// Convert command history into a JSON string.
 		// Add a line break before each history entry to make it easier to edit in text editors.
 		const lines = full_history.map(entry => JSON.stringify(entry));
 		let obj_str = `{"version":${JOSHDRAW_FORMAT_VERSION},\n"history":[\n${lines.join(',\n')}\n]}`;
@@ -1646,7 +1684,7 @@ const history = {
 			// Get the initial resolution command
 			const init = full_history.shift();
 			cmd_str += `G#I>0:R>${init.params.resolution},${init.params.sys_palette_flag}:s>5:k>0:T>1,1,1:\r\n`;
-			// Manually set the colors, because when switching from medium to low res, 
+			// Manually set the colors, because when switching from medium to low res,
 			// the Atari low default does NOT get set automatically.
 			if (init.params.sys_palette_flag == 1 || init.params.sys_palette_flag == 2) {
 				const res_colors = resolutions[init.params.resolution].palettes[init.params.palette_id].colors
@@ -1667,6 +1705,7 @@ const history = {
 		let exp_text_color = null;
 		let exp_pattern = null;
 		let exp_border_flag = null;
+		let exp_corner_flag = null;
 		let exp_drawing_mode = null;
 		let exp_text_effect = null;
 		let exp_text_size = null;
@@ -1675,7 +1714,7 @@ const history = {
 		let corner_x_coords = null;
 		let corner_y_coords = null;
 
-		// Check to see if the current command's attributes are 
+		// Check to see if the current command's attributes are
 		// different from the current global state. If so, output
 		// the IGS commands to set the new attributes.
 		const emit_new_attrs = function(cmd) {
@@ -1717,7 +1756,7 @@ const history = {
 
 		for (cmd of full_history) {
 
-			// Check if this command's attributes differ from the current global state. 
+			// Check if this command's attributes differ from the current global state.
 			// If so, output the IGS commands to set the new attributes.
 			emit_new_attrs(cmd);
 
@@ -1758,7 +1797,7 @@ const history = {
 						exp_line_color = cmd.params.color;
 					}
 
-					// When users draw polylines with more than 128 points, revert to using 
+					// When users draw polylines with more than 128 points, revert to using
 					// the L and D commands since there is no numerical limit on those.
 					if (cmd.params.points.length > 127) {
 						// THIS CODE IS COMPATIBLE WITH OLD IGS VERSIONS (DRAW LINE + DRAW TOs)
@@ -1796,8 +1835,8 @@ const history = {
 					corner_x_coords = [cmd.params.points[0][0], cmd.params.points[1][0]].sort((a, b) => a - b);
 					corner_y_coords = [cmd.params.points[0][1], cmd.params.points[1][1]].sort((a, b) => a - b);
 
-					// IGS' BOX command includes 5th parameter for rounded corners. Right now I don't support that.
-					cmd_str += `G#B>${corner_x_coords[0]},${corner_y_coords[0]},${corner_x_coords[1]},${corner_y_coords[1]},0:\r\n`;
+					// Fifth parameter of IGS' BOX command is for rounded corners.
+					cmd_str += `G#B>${corner_x_coords[0]},${corner_y_coords[0]},${corner_x_coords[1]},${corner_y_coords[1]},${cmd.params.corner_flag}:\r\n`;
 
 					// Prevent these values from being repeated in future loop iterations.
 					corner_x_coords = null;
@@ -1820,13 +1859,13 @@ const history = {
 					}
 					break;
 
-				// JoshDraw stores circles as ellipses with equal radii. 
+				// JoshDraw stores circles as ellipses with equal radii.
 				// But to optimize for IG, we'll use the circle command when needed.
 				case 'draw_ellipse':
 					// JoshDraw does not bother with IG's [H]ollow command.
 					// Instead, users must explicitly set outlines and fills
 					// which will be exported using the [A]ttribute command.
-					// Those do NOT need to be handled within this case. 
+					// Those do NOT need to be handled within this case.
 					// They are handled in the `change_pattern` case.
 
 					// For reference, a hollow circle needs:
@@ -1848,7 +1887,7 @@ const history = {
 					}
 					break;
 
-				// JoshDraw stores pie slices as elliptical pie slices with equal radii. 
+				// JoshDraw stores pie slices as elliptical pie slices with equal radii.
 				// But to optimize for IG, we'll use the V pie slice command when needed.
 				case 'draw_slice':
 					if (exp_line_color !== cmd.params.color) {
@@ -1906,8 +1945,8 @@ const history = {
 
 						// Maximum allowed line length is 128 chars, but I'm not checking for that right now.
 
-						// Just to be safe, we need to make sure the string does NOT contain an @ symbol, 
-						// since IGS uses @ as the command terminator here. We probably should alert the 
+						// Just to be safe, we need to make sure the string does NOT contain an @ symbol,
+						// since IGS uses @ as the command terminator here. We probably should alert the
 						// user to this fact, or maybe completely disallow the typing of "@".
 						const sanitized_text = cmd.params.text.replace('@', ' ');
 
@@ -2009,6 +2048,7 @@ const renderer = {
 		// After rendering, we need to restore these as the global attributes.
 		const user_pattern = current_pattern;
 		const user_border_flag = border_flag;
+		const user_corner_flag = corner_flag;
 		const user_drawing_mode = current_drawing_mode;
 		const user_font = current_font;
 		const user_color = virtual_canvas.get_color();
@@ -2052,6 +2092,7 @@ const renderer = {
 		// defaults if this render was invoked by loading a JSON file.
 		current_pattern = user_pattern || fill_patterns[DEFAULT_PATTERN_INDEX];
 		border_flag = (user_border_flag === null) ? DEFAULT_BORDER_FLAG : user_border_flag;
+		corner_flag = (user_corner_flag === null) ? DEFAULT_CORNER_FLAG : user_corner_flag;
 		current_drawing_mode = (user_drawing_mode === null) ? DEFAULT_DRAWING_MODE : user_drawing_mode;
 		current_font = user_font || fonts[DEFAULT_FONT_INDEX];
 
@@ -2059,6 +2100,7 @@ const renderer = {
 		// Does NOT dispatch events or invoke change handlers.
 		document.querySelector('.widget-patterns select').value = current_pattern.id;
 		document.querySelector('#fill-border').checked = border_flag;
+		document.querySelector('#rounded-corners').checked = corner_flag;
 		document.querySelector('.widget-drawing-mode select').value = current_drawing_mode;
 		document.querySelector('.widget-fonts select').value = current_font.id;
 
@@ -2107,6 +2149,9 @@ const renderer = {
 			const pattern = fill_patterns.find(d => d.slug == params.pattern);
 			current_pattern = pattern || fill_patterns[DEFAULT_PATTERN_INDEX];
 			border_flag = (params.border_flag === undefined) ? DEFAULT_BORDER_FLAG : params.border_flag;
+		}
+		if (ACTIONS_CORNERS.includes(action)) {
+			corner_flag = (params.corner_flag === undefined) ? DEFAULT_CORNER_FLAG : params.corner_flag;
 		}
 		current_drawing_mode = (params.mode === undefined) ? DEFAULT_DRAWING_MODE : params.mode;
 	},
@@ -2162,7 +2207,7 @@ const renderer = {
 		this.check_attributes('draw_rect', params);
 
 		// Draw rounded corners, if corner_flag is set
-		if (params.corner_flag) {
+		if (corner_flag) {
 			// Draw the rectangle with fill
 			fill_roundrect('virtual', params.points);
 			// Draw the edges of the rectangle atop the fill, if border_flag is true
@@ -2450,7 +2495,7 @@ const tool_functions = {
 			current_state = 'start';
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		onrightclick: function(event) {
 			// Clear live-drawing canvas
 			clearCanvas(liveContext, liveCanvas, 'rgba(0,0,0,0)');
@@ -2595,9 +2640,9 @@ const tool_functions = {
 						color: virtual_canvas.get_color(),
 						points: [
 							[origin_x, origin_y],
-							[px, py],
+							[px, py]
+						],
 						...get_attrs('draw_line')
-						]
 					}
 				});
 
@@ -2611,7 +2656,7 @@ const tool_functions = {
 			}
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		onrightclick: function(event) {
 			// Clear live-drawing canvas
 			clearCanvas(liveContext, liveCanvas, 'rgba(0,0,0,0)');
@@ -2685,7 +2730,7 @@ const tool_functions = {
 			tool_functions.draw_polyline.points.push([px, py]);
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, that's the end of this polyline.
 		onrightclick: function(event) {
 			// Clear live-drawing canvas
@@ -2751,7 +2796,6 @@ const tool_functions = {
 
 	draw_rect: {
 		points: [],
-		corner_flag: false, // hard-coded for now
 		init: function() {},
 		onclick: function(event) {
 			let sx = event.layerX;
@@ -2798,7 +2842,6 @@ const tool_functions = {
 					params: {
 						color: virtual_canvas.get_color(),
 						points: tool_functions.draw_rect.points,
-						corner_flag: tool_functions.draw_rect.corner_flag,
 						...get_attrs('draw_rect')
 					}
 				});
@@ -2814,7 +2857,7 @@ const tool_functions = {
 			}
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, we need to cancel the rectangle.
 		onrightclick: function(event) {
 			let sx = event.layerX;
@@ -2885,7 +2928,7 @@ const tool_functions = {
 		onclick: function(event) {
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, we need to cancel the circle.
 		onrightclick: function(event) {
 		},
@@ -2964,7 +3007,7 @@ const tool_functions = {
 			}
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, we need to cancel the ellipse.
 		onrightclick: function(event) {
 			let sx = event.layerX;
@@ -3069,7 +3112,7 @@ const tool_functions = {
 			tool_functions.draw_polygon.points.push([px, py]);
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, it's time to close this polygon.
 		onrightclick: function(event) {
 			let sx = event.layerX;
@@ -3272,8 +3315,8 @@ const tool_functions = {
 				history.add({
 					action: 'blit',
 					params: {
-						'type': tool_functions.blit.type, 
-						'mode': tool_functions.blit.mode, 
+						'type': tool_functions.blit.type,
+						'mode': tool_functions.blit.mode,
 						'source_points': tool_functions.blit.source_points,
 						'dest_points': tool_functions.blit.dest_points
 					}
@@ -3297,7 +3340,7 @@ const tool_functions = {
 			}
 		},
 		// ondblclick: function(event) {
-		// }, 
+		// },
 		// When we see a right click, we need to cancel the rectangle.
 		onrightclick: function(event) {
 			let sx = event.layerX;
@@ -3336,7 +3379,7 @@ const tool_functions = {
 				// Draw the edges of the temporary rectangle
 
 				// In this case (blitting), the user has not selected a fill or stroke color,
-				// and the canvas palette might be set to the background color. 
+				// and the canvas palette might be set to the background color.
 				// So we'll use something different, then set it back to be safe.
 				const orig_color = virtual_canvas.get_color();
 				const temp_color = (virtual_canvas.get_palette().length - 1) - orig_color;
@@ -3345,7 +3388,7 @@ const tool_functions = {
 				batch_update.begin(liveContext);
 
 				set_color(temp_color, liveContext, 1);
-				// Set XOR to true when drawing these lines. Ensures they will 
+				// Set XOR to true when drawing these lines. Ensures they will
 				// always be visible over the area we are tracing.
 				draw_rect(liveContext, [[origin_x, origin_y], [px,py]], true);
 				set_color(orig_color, liveContext, 1);
@@ -3473,7 +3516,7 @@ const tool_functions = {
 
 			clearCanvas(cursorContext, cursorCanvas, 'rgba(0,0,0,0)');
 
-			// In this initial version I'm not supporting moving text around. 
+			// In this initial version I'm not supporting moving text around.
 			if (current_state == 'drawing') {
 			}
 
@@ -3494,8 +3537,8 @@ const tool_functions = {
 				tool_functions.write_text.finish_text();
 			}
 			else if (event.key == 'Backspace') {
-				tool_functions.write_text.text = 
-					tool_functions.write_text.text.substring(0,tool_functions.write_text.insertion_point-1) + 
+				tool_functions.write_text.text =
+					tool_functions.write_text.text.substring(0,tool_functions.write_text.insertion_point-1) +
 					tool_functions.write_text.text.substring(tool_functions.write_text.insertion_point, tool_functions.write_text.insertion_point.length)
 				;
 				if (tool_functions.write_text.insertion_point > 0) {
@@ -3513,9 +3556,9 @@ const tool_functions = {
 				}
 			}
 			else {
-				tool_functions.write_text.text = 
-					tool_functions.write_text.text.substring(0, tool_functions.write_text.insertion_point) + 
-					event.key + 
+				tool_functions.write_text.text =
+					tool_functions.write_text.text.substring(0, tool_functions.write_text.insertion_point) +
+					event.key +
 					tool_functions.write_text.text.substring(tool_functions.write_text.insertion_point)
 				;
 				if (tool_functions.write_text.insertion_point < tool_functions.write_text.text.length) {
@@ -3632,7 +3675,7 @@ function get_distance(x1, y1, x2, y2) {
 // =========================================
 //
 // set_pixel and fill_pixel are the lower-level functions
-// that actually draw on the HTML canvas. 
+// that actually draw on the HTML canvas.
 //
 // These graphics functions (draw_circle, etc) are higher-level.
 // They pass the provided parameters to the equivalent VDI functions,
@@ -3668,9 +3711,9 @@ function set_pixel(ctx, x, y, idx=null) {
 }
 
 
-// This is a wrapper for set_pixel that checks against the pattern 
+// This is a wrapper for set_pixel that checks against the pattern
 // to see if this specific pixel should be drawn or left hollow.
-// Also checks drawing mode to check if "empty" pattern pixels 
+// Also checks drawing mode to check if "empty" pattern pixels
 // will render as color 0, or as transparent.
 function fill_pixel(ctx, x, y) {
 	// Ignore off-canvas pixels.
@@ -3678,7 +3721,7 @@ function fill_pixel(ctx, x, y) {
 
 	let end_idx = current_pattern.array.length;
 
-	// The actual pattern data is only 16x16. 
+	// The actual pattern data is only 16x16.
 	// These modulos let us check pixels that fall outside that range (e.g. negative, or > 16)
 	let px = ((x % end_idx) + end_idx) % end_idx;
 	let py = ((y % end_idx) + end_idx) % end_idx;
@@ -3924,7 +3967,7 @@ function fill_ellipse(ctx, xc, yc, xrad, yrad, xor=false) {
 	}
 	else {
 		// Set `filled` to true
- 		points = v_ellipse(xc, yc, xrad, yrad, true);
+		points = v_ellipse(xc, yc, xrad, yrad, true);
 	}
 	draw_points(ctx, points, xor);
 }
@@ -3975,7 +4018,7 @@ function write_text_vdi(ctx, text, points) {
 		// Load the raw character pixel data
 		let char = chars[i];
 		let char_data = current_font.characters[char];
-		// Calculate the offset for this character 
+		// Calculate the offset for this character
 		let x_offset = i * current_font.max_cell_width;
 
 		// Iterate over each column in the character data
@@ -4117,8 +4160,8 @@ function blit_write(dest_ctx, src_pts, dest_pts, mode) {
 		if (dy < 0 || dy >= ch) { continue; }
 
 		// Grab the row arrays once per scanline
-		// Grabbing the row instead of each individual pixel saves 
-		// thousands of set_pixel() function calls. 
+		// Grabbing the row instead of each individual pixel saves
+		// thousands of set_pixel() function calls.
 		const buffer_row = buffer[y];
 		const dest_row = is_memory ? memory[dy] : data[dy];
 
@@ -4129,8 +4172,8 @@ function blit_write(dest_ctx, src_pts, dest_pts, mode) {
 			// Get the source and destination pixels.
 
 			// NOTE: I am storing these in virtual_canvas as color indices.
-			// But to properly perform logical operations for the blit, 
-			// I first have to convert the color indices into pixel values. 
+			// But to properly perform logical operations for the blit,
+			// I first have to convert the color indices into pixel values.
 			// Then, after doing the math, I convert them back.
 			//
 			// Reference tables here:
