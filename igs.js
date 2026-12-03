@@ -1609,6 +1609,9 @@ const history = {
 							cmd.params.points[i] = virtual_canvas.translate(cmd.params.points[i], mx, my);
 						}
 					}
+					if (cmd.params.hasOwnProperty('center')) {
+						cmd.params.center = virtual_canvas.translate(cmd.params.center, mx, my);
+					}
 				}
 				if (history.present) {
 					if (history.present.params.hasOwnProperty('points')) {
@@ -1616,12 +1619,19 @@ const history = {
 							 history.present.params.points[i] = virtual_canvas.translate(history.present.params.points[i], mx, my);
 						}
 					}
+					if (history.present.params.hasOwnProperty('center')) {
+						 history.present.params.center = virtual_canvas.translate(history.present.params.center, mx, my);
+					}
+
 				}
 				for (cmd of history.future) {
 					if (cmd.params.hasOwnProperty('points')) {
 						for (i in cmd.params.points) {
 							cmd.params.points[i] = virtual_canvas.translate(cmd.params.points[i], mx, my);
 						}
+					}
+					if (cmd.params.hasOwnProperty('center')) {
+						cmd.params.center = virtual_canvas.translate(cmd.params.center, mx, my);
 					}
 				}
 
@@ -1872,9 +1882,9 @@ const history = {
 					// 1. Set G#A>0,1,1:  (handled by `change_pattern`)
 					// 2. Set fill color (the fill will be empty, but border picks up the fill color)
 
-					if (exp_line_color !== cmd.params.color) {
+					if (exp_fill_color !== cmd.params.color) {
 						cmd_str += `G#C>2,${cmd.params.color}:\r\n`;
-						exp_line_color = cmd.params.color;
+						exp_fill_color = cmd.params.color;
 					}
 
 					// Handle circles [O]
@@ -1890,18 +1900,18 @@ const history = {
 				// JoshDraw stores pie slices as elliptical pie slices with equal radii.
 				// But to optimize for IG, we'll use the V pie slice command when needed.
 				case 'draw_slice':
-					if (exp_line_color !== cmd.params.color) {
+					if (exp_fill_color !== cmd.params.color) {
 						cmd_str += `G#C>2,${cmd.params.color}:\r\n`;
-						exp_line_color = cmd.params.color;
+						exp_fill_color = cmd.params.color;
 					}
 
 					// Handle circular pie slices [V]
 					if (cmd.params.x_radius == cmd.params.y_radius) {
-						cmd_str += `G#O>${cmd.params.center[0]},${cmd.params.center[1]},${cmd.params.x_radius}:\r\n`;
+						cmd_str += `G#V>${cmd.params.center[0]},${cmd.params.center[1]},${cmd.params.x_radius},${cmd.params.beg_ang},${cmd.params.end_ang}:\r\n`;
 					}
-					// Handle ellipses [Q]
+					// Handle elliptical pie slices [Y]
 					else {
-						cmd_str += `G#Q>${cmd.params.center[0]},${cmd.params.center[1]},${cmd.params.x_radius},${cmd.params.y_radius}:\r\n`;
+						cmd_str += `G#Y>${cmd.params.center[0]},${cmd.params.center[1]},${cmd.params.x_radius},${cmd.params.y_radius},${cmd.params.beg_ang},${cmd.params.end_ang}:\r\n`;
 					}
 					break;
 
